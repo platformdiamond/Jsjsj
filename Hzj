@@ -1,0 +1,487 @@
+
+
+local ESP = loadstring(game:HttpGet("https://raw.githubusercontent.com/linemaster2/esp-library/main/library.lua"))();
+
+-- Initialize ESP settings (unused in original, but setting defaults here for completeness)
+ESP.Enabled = false;
+ESP.ShowBox = false;
+ESP.ShowName = false;
+ESP.ShowHealth = false;
+ESP.ShowTracer = false;
+ESP.ShowDistance = false;
+ESP.ShowSkeletons = false;
+ESP.TeamCheck = false;
+ESP.BoxType = "2D";
+ESP.TracerPosition = "Bottom";
+
+local aimbotEnabled = false
+local aimAtPart = "HumanoidRootPart"
+local wallCheckEnabled = false
+local targetNPCs = false
+local teamCheckEnabled = false
+local headSizeEnabled = false
+local espEnabled = false
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local localPlayer = Players.LocalPlayer
+local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+-- Aimbot connection management
+local aimbotConnection = nil
+
+local function getClosestTarget()
+    local Cam = Workspace.CurrentCamera
+    local localRoot = character:WaitForChild("HumanoidRootPart")
+    local nearestTarget = nil
+    local shortestDistance = math.huge
+
+    local function checkTarget(target)
+        if target and target:IsA("Model") and target:FindFirstChild("Humanoid") and target:FindFirstChild(aimAtPart) and target.Humanoid.Health > 0 then
+            local targetRoot = target[aimAtPart]
+            local distance = (targetRoot.Position - localRoot.Position).Magnitude
+
+            if distance < shortestDistance then
+                if wallCheckEnabled then
+                    local rayDirection = (targetRoot.Position - Cam.CFrame.Position).Unit * 1000
+                    local raycastParams = RaycastParams.new()
+                    raycastParams.FilterDescendantsInstances = {character}
+                    raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+
+                    local raycastResult = Workspace:Raycast(Cam.CFrame.Position, rayDirection, raycastParams)
+
+                    if not raycastResult or raycastResult.Instance:IsDescendantOf(target) then
+                        shortestDistance = distance
+                        nearestTarget = target
+                    end
+                else
+                    shortestDistance = distance
+                    nearestTarget = target
+                end
+            end
+        end
+    end
+
+    -- Check players
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= localPlayer and (not teamCheckEnabled or player.Team ~= localPlayer.Team) and player.Character then
+            checkTarget(player.Character)
+        end
+    end
+
+    -- Check NPCs if enabled (only models with Humanoid)
+    if targetNPCs then
+        for _, obj in pairs(Workspace:GetChildren()) do
+            if obj:IsA("Model") and obj ~= character and obj:FindFirstChild("Humanoid") then
+                checkTarget(obj)
+            end
+        end
+    end
+
+    return nearestTarget
+end
+
+local function lookAt(targetPosition)
+    local Cam = Workspace.CurrentCamera
+    if targetPosition then
+        Cam.CFrame = CFrame.new(Cam.CFrame.Position, targetPosition)
+    end
+end
+
+local function startAimbot()
+    if aimbotConnection then
+        aimbotConnection:Disconnect()
+    end
+
+    aimbotConnection = RunService.RenderStepped:Connect(function()
+        if not aimbotEnabled then
+            return
+        end
+
+        local closestTarget = getClosestTarget()
+        if closestTarget and closestTarget:FindFirstChild(aimAtPart) then
+            local targetRoot = closestTarget[aimAtPart]
+            lookAt(targetRoot.Position)
+        end
+    end)
+end
+
+-- Unused in UI, but keeping for potential expansion
+local function resizeHeads()
+    local function resizeHead(model)
+        local head = model:FindFirstChild("Head")
+        if head and head:IsA("BasePart") then
+            head.Size = Vector3.new(5, 5, 5)
+            head.CanCollide = false
+        end
+    end
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= localPlayer and player.Character then
+            resizeHead(player.Character)
+        end
+    end
+
+    for _, npc in pairs(Workspace:GetChildren()) do
+        if npc:IsA("Model") and npc:FindFirstChild("Head") and npc ~= character then
+            resizeHead(npc)
+        end
+    end
+end
+
+-- Unused ESP functions (simple Billboard-based, but library is used instead)
+local function createESP()
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= localPlayer and player.Character and player.Character:FindFirstChild("Head") then
+            local head = player.Character.Head
+            if head:FindFirstChild("PlayerESP") then continue end -- Avoid duplicates
+
+            local billboard = Instance.new("BillboardGui")
+            billboard.Name = "PlayerESP"
+            billboard.Adornee = head
+            billboard.Size = UDim2.new(0, 100, 0, 50)
+            billboard.StudsOffset = Vector3.new(0, 2, 0)
+            billboard.AlwaysOnTop = true
+
+            local textLabel = Instance.new("TextLabel")
+            textLabel.Parent = billboard
+            textLabel.Size = UDim2.new(1, 0, 1, 0)
+            textLabel.Text = player.Name
+            textLabel.BackgroundTransparency = 1
+            textLabel.TextStrokeTransparency = 0
+            textLabel.TextScaled = true
+
+            if player.Team then
+                textLabel.TextColor3 = player.Team.TeamColor.Color
+            else
+                textLabel.TextColor3 = Color3.new(1, 1, 1)
+            end
+
+            billboard.Parent = head
+        end
+    end
+end
+
+local function removeESP()
+    for _, player in pairs(Players:GetPlayers()) do
+        if player.Character and player.Character:FindFirstChild("Head") then
+            local esp = player.Character.Head:FindFirstChild("PlayerESP")
+            if esp then
+                esp:Destroy()
+            end
+        end
+    end
+end
+
+-- Infinite Jump connection (managed outside)
+local infiniteJumpConnection = nil
+local IJ = false
+
+local function setupInfiniteJump()
+    if infiniteJumpConnection then
+        infiniteJumpConnection:Disconnect()
+    end
+
+    infiniteJumpConnection = UserInputService.JumpRequest:Connect(function()
+        if IJ and localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid") then
+            localPlayer.Character:FindFirstChildOfClass("Humanoid"):ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+end
+
+-- Speed Hack connection (managed outside)
+local speedConnection = nil
+local _G.WS = 16
+
+local function setupSpeedHack()
+    if speedConnection then
+        speedConnection:Disconnect()
+    end
+
+    if not character or not character:FindFirstChild("Humanoid") then return end
+
+    local hum = character.Humanoid
+    hum.WalkSpeed = _G.WS
+
+    speedConnection = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+        hum.WalkSpeed = _G.WS
+    end)
+end
+
+-- Re-apply on character respawn
+localPlayer.CharacterAdded:Connect(function(newChar)
+    character = newChar
+    humanoid = character:WaitForChild("Humanoid")
+    wait(1) -- Small delay for full load
+    setupSpeedHack()
+end)
+
+-- Load Rayfield UI
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "test",
+    Icon = 0,
+    LoadingTitle = "Hello",
+    LoadingSubtitle = "made by tobey",
+    Theme = "Ocean",
+    DisableRayfieldPrompts = false,
+    DisableBuildWarnings = false,
+    ConfigurationSaving = {
+       Enabled = true,
+       FolderName = nil,
+       FileName = "Onetap"
+    },
+    Discord = {
+       Enabled = false,
+       Invite = "noinvitelink",
+       RememberJoins = true
+    },
+    KeySystem = false,
+    KeySettings = {
+       Title = "Untitled",
+       Subtitle = "Key System",
+       Note = "No method of obtaining the key is provided",
+       FileName = "Key",
+       SaveKey = true,
+       GrabKeyFromSite = false,
+       Key = {"Hello"}
+    }
+})
+
+local Tab = Window:CreateTab("Aimbot", 4483362458)
+local Section = Tab:CreateSection("Settings")
+
+local Button = Tab:CreateButton({
+    Name = "Silent Aim by Bolts",
+    Callback = function()
+        loadstring(game:HttpGet('https://raw.githubusercontent.com/ThunderScriptSolutions/Misc/refs/heads/main/RivalsSilentAim'))();
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Aimbot",
+    CurrentValue = false,
+    Flag = "AimbotToggle",
+    Callback = function(Value)
+        aimbotEnabled = Value
+        if aimbotEnabled then
+            startAimbot()
+        else
+            if aimbotConnection then
+                aimbotConnection:Disconnect()
+                aimbotConnection = nil
+            end
+        end
+    end,
+})
+
+local Button = Tab:CreateButton({
+    Name = "Switch Aim Part",
+    Callback = function()
+        if aimAtPart == "HumanoidRootPart" then
+            aimAtPart = "Head"
+        else
+            aimAtPart = "HumanoidRootPart"
+        end
+        Rayfield:Notify({
+            Title = "Aim Part",
+            Content = "Now aiming at: " .. aimAtPart,
+            Duration = 5,
+            Image = 4483345998,
+        })
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Wall Check",
+    CurrentValue = false,
+    Flag = "WallCheckToggle",
+    Callback = function(Value)
+        wallCheckEnabled = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Team Check",
+    CurrentValue = false,
+    Flag = "TeamCheckToggle",
+    Callback = function(Value)
+        teamCheckEnabled = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Target NPCs",
+    CurrentValue = false,
+    Flag = "TargetNPCsToggle",
+    Callback = function(Value)
+        targetNPCs = Value
+    end,
+})
+
+local Tab = Window:CreateTab("ESP | WALLHACK", "rewind")
+
+local Toggle = Tab:CreateToggle({
+    Name = "Enable ESP",
+    CurrentValue = false,
+    Flag = "EnableESPToggle",
+    Callback = function(Value)
+        ESP.Enabled = Value
+        espEnabled = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Box",
+    CurrentValue = false,
+    Flag = "ESPBoxToggle",
+    Callback = function(Value)
+        ESP.ShowBox = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Name",
+    CurrentValue = false,
+    Flag = "ESPNameToggle",
+    Callback = function(Value)
+        ESP.ShowName = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Health",
+    CurrentValue = false,
+    Flag = "ESPHealthToggle",
+    Callback = function(Value)
+        ESP.ShowHealth = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Tracer",
+    CurrentValue = false,
+    Flag = "ESPTracerToggle",
+    Callback = function(Value)
+        ESP.ShowTracer = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Distance",
+    CurrentValue = false,
+    Flag = "ESPDistanceToggle",
+    Callback = function(Value)
+        ESP.ShowDistance = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "ESP Skeleton",
+    CurrentValue = false,
+    Flag = "ESPSkeletonToggle",
+    Callback = function(Value)
+        ESP.ShowSkeletons = Value
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Team Check",
+    CurrentValue = false,
+    Flag = "ESPTeamCheckToggle",
+    Callback = function(Value)
+        ESP.TeamCheck = Value
+    end,
+})
+
+local Dropdown = Tab:CreateDropdown({
+    Name = "ESP Box Type",
+    Options = {"2D", "Corner Box Esp"},
+    CurrentOption = {"2D"},
+    MultipleOptions = false,
+    Flag = "ESPBoxTypeDropdown",
+    Callback = function(Value)
+        ESP.BoxType = Value[1]
+    end,
+})
+
+local Dropdown = Tab:CreateDropdown({
+    Name = "Tracer Position",
+    Options = {"Bottom", "Top", "Middle"},
+    CurrentOption = {"Top"},
+    MultipleOptions = false,
+    Flag = "TracerPosDropdown",
+    Callback = function(Value)
+        ESP.TracerPosition = Value[1]
+    end,
+})
+
+local Tab = Window:CreateTab("Misc", 4483362458)
+
+local Toggle = Tab:CreateToggle({
+    Name = "Infinite Jump",
+    CurrentValue = false,
+    Flag = "InfiniteJumpToggle",
+    Callback = function(Value)
+        IJ = Value
+        setupInfiniteJump()
+    end,
+})
+
+local Slider = Tab:CreateSlider({
+    Name = "Walk Speed",
+    Range = {16, 100},
+    Increment = 1,
+    Suffix = "Speed",
+    CurrentValue = 16,
+    Flag = "SpeedSlider",
+    Callback = function(Value)
+        _G.WS = Value
+        setupSpeedHack()
+    end,
+})
+
+local Toggle = Tab:CreateToggle({
+    Name = "Big Heads",
+    CurrentValue = false,
+    Flag = "BigHeadsToggle",
+    Callback = function(Value)
+        headSizeEnabled = Value
+        if headSizeEnabled then
+            resizeHeads()
+        end
+    end,
+})
+
+local Button = Tab:CreateButton({
+    Name = "Simple ESP (Billboard)",
+    Callback = function()
+        if espEnabled then
+            createESP()
+        else
+            removeESP()
+        end
+    end,
+})
+
+local Tab = Window:CreateTab("Info | Authors", 4483362458)
+
+Tab:CreateLabel("Authors: x2zu.")
+Tab:CreateLabel("Lib UI: Rayfield")
+
+-- Initial setups
+setupInfiniteJump()
+setupSpeedHack()
+
+-- Cleanup on script end (optional, but good practice)
+game:BindToClose(function()
+    if aimbotConnection then aimbotConnection:Disconnect() end
+    if infiniteJumpConnection then infiniteJumpConnection:Disconnect() end
+    if speedConnection then speedConnection:Disconnect() end
+end)
